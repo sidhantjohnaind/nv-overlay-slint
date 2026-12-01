@@ -8,13 +8,14 @@ INSTALL_DIR="${HOME}/.local/bin"
 SYSTEMD_DIR="${HOME}/.config/systemd/user"
 AUTOSTART_DIR="${HOME}/.config/autostart"
 APPS_DIR="${HOME}/.local/share/applications"
+ICONS_DIR="${HOME}/.local/share/icons/hicolor/scalable/apps"
 
 echo "=========================================="
 echo "  NV-Overlay (Slint Edition) Installer   "
 echo "=========================================="
 
 # Create target directories
-mkdir -p "${INSTALL_DIR}" "${SYSTEMD_DIR}" "${AUTOSTART_DIR}" "${APPS_DIR}"
+mkdir -p "${INSTALL_DIR}" "${SYSTEMD_DIR}" "${AUTOSTART_DIR}" "${APPS_DIR}" "${ICONS_DIR}"
 
 # Find binary
 if [[ -f "./${BIN_NAME}" ]]; then
@@ -38,7 +39,13 @@ if [[ -f "./packaging/systemd/nv-overlay.service" ]]; then
     systemctl --user daemon-reload || true
 fi
 
-# Install Desktop entry
+# Install Desktop entry and icon
+if [[ -f "./packaging/icons/nv-overlay-slint.svg" ]]; then
+    echo "==> Installing application icon..."
+    cp -f "./packaging/icons/nv-overlay-slint.svg" "${ICONS_DIR}/nv-overlay-slint.svg"
+    gtk-update-icon-cache -f -t "${HOME}/.local/share/icons/hicolor" 2>/dev/null || true
+fi
+
 if [[ -f "./packaging/desktop/nv-overlay.desktop" ]]; then
     echo "==> Installing desktop entry and autostart..."
     cp -f "./packaging/desktop/nv-overlay.desktop" "${APPS_DIR}/nv-overlay.desktop"

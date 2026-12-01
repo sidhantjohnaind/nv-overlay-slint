@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1b1f27"/>
+      <stop offset="100%" stop-color="#0e1116"/>
+    </linearGradient>
+    <linearGradient id="nv" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#8cd600"/>
+      <stop offset="100%" stop-color="#5c9400"/>
+    </linearGradient>
+  </defs>
+  <rect x="16" y="16" width="224" height="224" rx="48" fill="url(#bg)" stroke="#2c3340" stroke-width="4"/>
+  <!-- HUD top bar accent -->
+  <rect x="44" y="54" width="168" height="36" rx="10" fill="#12161d" stroke="#76b900" stroke-width="3"/>
+  <circle cx="64" cy="72" r="6" fill="url(#nv)"/>
+  <rect x="80" y="67" width="44" height="10" rx="5" fill="#e6edf3"/>
+  <rect x="134" y="67" width="28" height="10" rx="5" fill="#76b900"/>
+  <rect x="170" y="67" width="26" height="10" rx="5" fill="#8b949e"/>
+  <!-- Performance gauge / waveform -->
+  <path d="M 48 168 L 82 142 L 108 158 L 144 114 L 174 134 L 208 104" fill="none" stroke="url(#nv)" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="208" cy="104" r="9" fill="#8cd600"/>
+  <!-- Bottom status ticks -->
+  <rect x="48" y="190" width="42" height="10" rx="5" fill="#76b900" opacity="0.9"/>
+  <rect x="102" y="190" width="52" height="10" rx="5" fill="#30363d"/>
+  <rect x="166" y="190" width="42" height="10" rx="5" fill="#30363d"/>
+</svg>
