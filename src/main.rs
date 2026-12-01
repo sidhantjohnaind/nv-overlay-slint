@@ -31,6 +31,10 @@ struct CliArgs {
     #[arg(short, long)]
     monitor: bool,
 
+    /// Move overlay to the next screen corner (Top-Right -> Top-Left -> Bottom-Right -> Bottom-Left)
+    #[arg(short, long)]
+    position: bool,
+
     /// Terminate the running background daemon
     #[arg(short, long)]
     quit: bool,
@@ -59,14 +63,61 @@ fn get_x11_window_id(window: &OverlayWindow) -> Option<u64> {
 }
 
 #[cfg(target_family = "unix")]
-fn compute_monitor_pos(monitor_idx: usize, preset: i32, scale_factor: f32) -> (i32, i32, String) {
+fn compute_monitor_pos(
+    monitor_idx: usize,
+    preset: i32,
+    corner: i32,
+    scale_factor: f32,
+) -> (i32, i32, String) {
     let monitors = platform::x11::get_monitors();
     let idx = monitor_idx % monitors.len().max(1);
     let mon = &monitors[idx];
-    let physical_w = get_preset_width(preset) * scale_factor.max(1.0);
-    let pos_x = mon.x + (mon.width - physical_w - 16.0).max(0.0) as i32;
-    let pos_y = mon.y + 48;
+    let scale = scale_factor.max(1.0);
+    let physical_w = get_preset_width(preset) * scale;
+    let physical_h = 30.0 * scale;
+
+    let (pos_x, pos_y) = match corner % 4 {
+        1 => (mon.x + 16, mon.y + 48), // Top-Left
+        2 => (
+            mon.x + (mon.width - physical_w - 16.0).max(0.0) as i32,
+            mon.y + (mon.height - physical_h - 48.0).max(0.0) as i32,
+        ), // Bottom-Right
+        3 => (
+            mon.x + 16,
+            mon.y + (mon.height - physical_h - 48.0).max(0.0) as i32,
+        ), // Bottom-Left
+        _ => (
+            mon.x + (mon.width - physical_w - 16.0).max(0.0) as i32,
+            mon.y + 48,
+        ), // Top-Right
+    };
+
     (pos_x, pos_y, format!("{} ({}x{})", mon.name, mon.width as i32, mon.height as i32))
+}
+
+#[cfg(target_family = "unix")]
+fn reposition_overlay(
+    w: &OverlayWindow,
+    wid_ref: &Arc<AtomicU64>,
+    monitor_idx: usize,
+    preset: i32,
+    corner: i32,
+) -> (i32, i32, String) {
+    let (new_x, new_y, mon_label) =
+        compute_monitor_pos(monitor_idx, preset, corner, w.window().scale_factor());
+    w.window().set_position(slint::PhysicalPosition::new(new_x, new_y));
+    let wid = wid_ref.load(Ordering::SeqCst);
+    if wid != 0 {
+        platform::x11::move_and_raise_window(wid, Some((new_x, new_y)));
+    } else if let Some(id) = platform::x11::configure_overlay_window(
+        get_x11_window_id(w),
+        "NV-Overlay HUD",
+        true,
+        Some((new_x, new_y)),
+    ) {
+        wid_ref.store(id, Ordering::SeqCst);
+    }
+    (new_x, new_y, mon_label)
 }
 
 fn main() -> Result<(), slint::PlatformError> {
@@ -95,6 +146,14 @@ fn main() -> Result<(), slint::PlatformError> {
         match ipc::send_ipc_command(ipc::IpcCommand::Monitor) {
             Ok(res) => println!("{}", res),
             Err(e) => eprintln!("Error sending monitor command to overlay: {}", e),
+        }
+        return Ok(());
+    }
+
+    if args.position {
+        match ipc::send_ipc_command(ipc::IpcCommand::Position) {
+            Ok(res) => println!("{}", res),
+            Err(e) => eprintln!("Error sending position command to overlay: {}", e),
         }
         return Ok(());
     }
@@ -135,7 +194,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // Calculate initial position at top-right of primary monitor BEFORE creating the window
     #[cfg(target_family = "unix")]
-    let (pos_x, pos_y, init_mon_name) = compute_monitor_pos(0, 0, 1.0);
+    let (pos_x, pos_y, init_mon_name) = compute_monitor_pos(0, 0, 0, 1.0);
     #[cfg(not(target_family = "unix"))]
     let (pos_x, pos_y, init_mon_name) = (16, 48, "default".to_string());
     log::info!("Positioning overlay on monitor {} at ({}, {})", init_mon_name, pos_x, pos_y);
@@ -180,16 +239,18 @@ fn main() -> Result<(), slint::PlatformError> {
     let visible_state = Arc::new(AtomicBool::new(true));
     let preset_state = Arc::new(AtomicI32::new(0));
     let monitor_state = Arc::new(AtomicUsize::new(0));
+    let position_state = Arc::new(AtomicI32::new(0));
     let x11_win_id = Arc::new(AtomicU64::new(0));
 
     window.window().set_position(slint::PhysicalPosition::new(pos_x, pos_y));
 
-    // 3. Start IPC Server to handle Alt+R toggle, Alt+Shift+R mode cycle, and monitor switching
+    // 3. Start IPC Server to handle toggle, preset cycle, monitor switch, and corner move
     {
         let win_weak = window.as_weak();
         let vis = Arc::clone(&visible_state);
         let pre = Arc::clone(&preset_state);
         let mon = Arc::clone(&monitor_state);
+        let pos = Arc::clone(&position_state);
         let win_id_ref = Arc::clone(&x11_win_id);
 
         ipc::start_ipc_server(move |cmd| match cmd {
@@ -219,6 +280,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let next_preset = (current + 1) % 4; // Cycle 0 -> 1 -> 2 -> 3 -> 0
                 pre.store(next_preset, Ordering::SeqCst);
                 let cur_mon = mon.load(Ordering::SeqCst);
+                let cur_corner = pos.load(Ordering::SeqCst);
 
                 let win_clone = win_weak.clone();
                 let wid_ref = Arc::clone(&win_id_ref);
@@ -227,23 +289,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         w.set_preset_mode(next_preset);
                         #[cfg(target_family = "unix")]
                         {
-                            let (new_x, new_y, _) = compute_monitor_pos(
-                                cur_mon,
-                                next_preset,
-                                w.window().scale_factor(),
-                            );
-                            w.window().set_position(slint::PhysicalPosition::new(new_x, new_y));
-                            let wid = wid_ref.load(Ordering::SeqCst);
-                            if wid != 0 {
-                                platform::x11::move_and_raise_window(wid, Some((new_x, new_y)));
-                            } else if let Some(id) = platform::x11::configure_overlay_window(
-                                get_x11_window_id(&w),
-                                "NV-Overlay HUD",
-                                true,
-                                Some((new_x, new_y)),
-                            ) {
-                                wid_ref.store(id, Ordering::SeqCst);
-                            }
+                            reposition_overlay(&w, &wid_ref, cur_mon, next_preset, cur_corner);
                         }
                     }
                 });
@@ -260,6 +306,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let next_mon = (mon.load(Ordering::SeqCst) + 1) % mon_count;
                 mon.store(next_mon, Ordering::SeqCst);
                 let cur_preset = pre.load(Ordering::SeqCst);
+                let cur_corner = pos.load(Ordering::SeqCst);
 
                 let win_clone = win_weak.clone();
                 let wid_ref = Arc::clone(&win_id_ref);
@@ -267,29 +314,41 @@ fn main() -> Result<(), slint::PlatformError> {
                     if let Some(w) = win_clone.upgrade() {
                         #[cfg(target_family = "unix")]
                         {
-                            let (new_x, new_y, mon_label) = compute_monitor_pos(
-                                next_mon,
-                                cur_preset,
-                                w.window().scale_factor(),
-                            );
-                            w.window().set_position(slint::PhysicalPosition::new(new_x, new_y));
-                            let wid = wid_ref.load(Ordering::SeqCst);
-                            if wid != 0 {
-                                platform::x11::move_and_raise_window(wid, Some((new_x, new_y)));
-                            } else if let Some(id) = platform::x11::configure_overlay_window(
-                                get_x11_window_id(&w),
-                                "NV-Overlay HUD",
-                                true,
-                                Some((new_x, new_y)),
-                            ) {
-                                wid_ref.store(id, Ordering::SeqCst);
-                            }
+                            let (new_x, new_y, mon_label) =
+                                reposition_overlay(&w, &wid_ref, next_mon, cur_preset, cur_corner);
                             log::info!("IPC Monitor: Moved overlay to {} at ({}, {})", mon_label, new_x, new_y);
                         }
                     }
                 });
 
                 format!("Switched to monitor index {}", next_mon)
+            }
+            ipc::IpcCommand::Position => {
+                let next_corner = (pos.load(Ordering::SeqCst) + 1) % 4;
+                pos.store(next_corner, Ordering::SeqCst);
+                let cur_mon = mon.load(Ordering::SeqCst);
+                let cur_preset = pre.load(Ordering::SeqCst);
+
+                let win_clone = win_weak.clone();
+                let wid_ref = Arc::clone(&win_id_ref);
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = win_clone.upgrade() {
+                        #[cfg(target_family = "unix")]
+                        {
+                            let (new_x, new_y, mon_label) =
+                                reposition_overlay(&w, &wid_ref, cur_mon, cur_preset, next_corner);
+                            log::info!("IPC Position: Moved overlay to corner {} on {} at ({}, {})", next_corner, mon_label, new_x, new_y);
+                        }
+                    }
+                });
+
+                let corner_name = match next_corner {
+                    0 => "Top-Right",
+                    1 => "Top-Left",
+                    2 => "Bottom-Right",
+                    _ => "Bottom-Left",
+                };
+                format!("Moved overlay to {}", corner_name)
             }
             ipc::IpcCommand::Quit => {
                 log::info!("IPC Quit command received. Exiting.");
