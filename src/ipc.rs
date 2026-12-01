@@ -21,6 +21,7 @@ pub const IPC_TCP_ADDR: &str = "127.0.0.1:48899";
 pub enum IpcCommand {
     Toggle,
     Cycle,
+    Monitor,
     Settings,
     Quit,
     Ping,
@@ -31,6 +32,7 @@ impl IpcCommand {
         match self {
             IpcCommand::Toggle => "TOGGLE",
             IpcCommand::Cycle => "CYCLE",
+            IpcCommand::Monitor => "MONITOR",
             IpcCommand::Settings => "SETTINGS",
             IpcCommand::Quit => "QUIT",
             IpcCommand::Ping => "PING",
@@ -41,6 +43,7 @@ impl IpcCommand {
         match s.trim().to_uppercase().as_str() {
             "TOGGLE" => Some(IpcCommand::Toggle),
             "CYCLE" => Some(IpcCommand::Cycle),
+            "MONITOR" => Some(IpcCommand::Monitor),
             "SETTINGS" => Some(IpcCommand::Settings),
             "QUIT" => Some(IpcCommand::Quit),
             "PING" => Some(IpcCommand::Ping),

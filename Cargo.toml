@@ -1,13 +1,14 @@
 ﻿[package]
 name = "nv-overlay-slint"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 authors = ["Sidhanta <sidhantjohnaind@users.noreply.github.com>"]
 description = "NVIDIA GeForce Performance Overlay in Rust using Slint (Software/Zero-GPU Renderer)"
 license = "MIT"
 
 [dependencies]
-slint = { version = "1.9", default-features = false, features = ["std", "backend-winit", "renderer-software", "compat-1-2"] }
+slint = { version = "1.9", default-features = false, features = ["std", "backend-winit", "renderer-software", "raw-window-handle-06", "compat-1-2"] }
+raw-window-handle = "0.6"
 sysinfo = "0.31"
 crossbeam-channel = "0.5"
 parking_lot = "0.12"

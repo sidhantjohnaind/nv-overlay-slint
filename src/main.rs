@@ -7,7 +7,7 @@ use clap::Parser;
 use config::AppConfig;
 use slint::ComponentHandle;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use telemetry::TelemetryEngine;
 
@@ -16,7 +16,7 @@ slint::include_modules!();
 #[derive(Parser, Debug)]
 #[command(name = "nv-overlay-slint")]
 #[command(author = "Antigravity Team")]
-#[command(version = "1.0.0")]
+#[command(version = "1.1.0")]
 #[command(about = "NVIDIA Performance Overlay (Slint / Zero-GPU Edition)")]
 struct CliArgs {
     /// Toggle overlay visibility (used by global hotkey Alt+R)
@@ -26,6 +26,10 @@ struct CliArgs {
     /// Cycle overlay layout presets (Basic -> Advanced -> Bandwidth/Stream -> FPS Only)
     #[arg(short, long)]
     cycle: bool,
+
+    /// Switch overlay to the next connected monitor
+    #[arg(short, long)]
+    monitor: bool,
 
     /// Terminate the running background daemon
     #[arg(short, long)]
@@ -40,6 +44,29 @@ fn get_preset_width(preset: i32) -> f32 {
         3 => 160.0, // FPS Only
         _ => 430.0,
     }
+}
+
+#[cfg(target_family = "unix")]
+fn get_x11_window_id(window: &OverlayWindow) -> Option<u64> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let binding = window.window().window_handle();
+    let handle = binding.window_handle().ok()?;
+    match handle.as_raw() {
+        RawWindowHandle::Xlib(h) => Some(h.window as u64),
+        RawWindowHandle::Xcb(h) => Some(h.window.get() as u64),
+        _ => None,
+    }
+}
+
+#[cfg(target_family = "unix")]
+fn compute_monitor_pos(monitor_idx: usize, preset: i32, scale_factor: f32) -> (i32, i32, String) {
+    let monitors = platform::x11::get_monitors();
+    let idx = monitor_idx % monitors.len().max(1);
+    let mon = &monitors[idx];
+    let physical_w = get_preset_width(preset) * scale_factor.max(1.0);
+    let pos_x = mon.x + (mon.width - physical_w - 16.0).max(0.0) as i32;
+    let pos_y = mon.y + 48;
+    (pos_x, pos_y, format!("{} ({}x{})", mon.name, mon.width as i32, mon.height as i32))
 }
 
 fn main() -> Result<(), slint::PlatformError> {
@@ -64,6 +91,14 @@ fn main() -> Result<(), slint::PlatformError> {
         return Ok(());
     }
 
+    if args.monitor {
+        match ipc::send_ipc_command(ipc::IpcCommand::Monitor) {
+            Ok(res) => println!("{}", res),
+            Err(e) => eprintln!("Error sending monitor command to overlay: {}", e),
+        }
+        return Ok(());
+    }
+
     if args.quit {
         match ipc::send_ipc_command(ipc::IpcCommand::Quit) {
             Ok(res) => println!("{}", res),
@@ -84,6 +119,10 @@ fn main() -> Result<(), slint::PlatformError> {
     if std::env::var_os("SLINT_BACKEND").is_none() {
         std::env::set_var("SLINT_BACKEND", "winit-software");
     }
+    // Avoid fractional DPI scaling artifacts on X11 softbuffer transparent windows
+    if std::env::var_os("SLINT_SCALE_FACTOR").is_none() {
+        std::env::set_var("SLINT_SCALE_FACTOR", "1");
+    }
 
     log::info!("Starting NV-Overlay (Slint / Zero-GPU Edition - 100% Real Hardware Metrics)...");
 
@@ -97,22 +136,28 @@ fn main() -> Result<(), slint::PlatformError> {
     let window = OverlayWindow::new()?;
     let window_handle = window.as_weak();
 
-    // Calculate initial position at top-right
-    let (screen_w, _screen_h) = platform::x11::get_screen_resolution();
-    let initial_width = get_preset_width(0);
-    let pos_x = (screen_w - initial_width - 16.0).max(0.0) as i32;
-    let pos_y = 48;
-    window.window().set_position(slint::PhysicalPosition::new(pos_x, pos_y));
-
     // Shared state for IPC callbacks
     let visible_state = Arc::new(AtomicBool::new(true));
     let preset_state = Arc::new(AtomicI32::new(0));
+    let monitor_state = Arc::new(AtomicUsize::new(0));
+    let x11_win_id = Arc::new(AtomicU64::new(0));
 
-    // 3. Start IPC Server to handle Alt+R toggle and Alt+Shift+R mode cycle
+    // Calculate initial position at top-right of primary monitor
+    #[cfg(target_family = "unix")]
+    let (pos_x, pos_y, init_mon_name) =
+        compute_monitor_pos(0, 0, window.window().scale_factor());
+    #[cfg(not(target_family = "unix"))]
+    let (pos_x, pos_y, init_mon_name) = (16, 48, "default".to_string());
+    log::info!("Positioning overlay on monitor {} at ({}, {})", init_mon_name, pos_x, pos_y);
+    window.window().set_position(slint::PhysicalPosition::new(pos_x, pos_y));
+
+    // 3. Start IPC Server to handle Alt+R toggle, Alt+Shift+R mode cycle, and monitor switching
     {
         let win_weak = window.as_weak();
         let vis = Arc::clone(&visible_state);
         let pre = Arc::clone(&preset_state);
+        let mon = Arc::clone(&monitor_state);
+        let win_id_ref = Arc::clone(&x11_win_id);
 
         ipc::start_ipc_server(move |cmd| match cmd {
             ipc::IpcCommand::Toggle => {
@@ -121,9 +166,15 @@ fn main() -> Result<(), slint::PlatformError> {
                 vis.store(new_val, Ordering::SeqCst);
 
                 let win_clone = win_weak.clone();
+                let wid_ref = Arc::clone(&win_id_ref);
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(w) = win_clone.upgrade() {
                         w.set_overlay_visible(new_val);
+                        #[cfg(target_family = "unix")]
+                        {
+                            let wid = wid_ref.load(Ordering::SeqCst);
+                            platform::x11::set_window_visible(wid, new_val);
+                        }
                     }
                 });
 
@@ -134,22 +185,78 @@ fn main() -> Result<(), slint::PlatformError> {
                 let current = pre.load(Ordering::SeqCst);
                 let next_preset = (current + 1) % 4; // Cycle 0 -> 1 -> 2 -> 3 -> 0
                 pre.store(next_preset, Ordering::SeqCst);
+                let cur_mon = mon.load(Ordering::SeqCst);
 
                 let win_clone = win_weak.clone();
+                let wid_ref = Arc::clone(&win_id_ref);
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(w) = win_clone.upgrade() {
                         w.set_preset_mode(next_preset);
-                        let width = get_preset_width(next_preset);
-                        let (s_w, _) = platform::x11::get_screen_resolution();
-                        let new_x = (s_w - width - 16.0).max(0.0) as i32;
-                        w.window().set_position(slint::PhysicalPosition::new(new_x, 48));
                         #[cfg(target_family = "unix")]
-                        platform::x11::enforce_always_on_top("NV-Overlay HUD", true, Some((new_x, 48)));
+                        {
+                            let (new_x, new_y, _) = compute_monitor_pos(
+                                cur_mon,
+                                next_preset,
+                                w.window().scale_factor(),
+                            );
+                            w.window().set_position(slint::PhysicalPosition::new(new_x, new_y));
+                            let wid = wid_ref.load(Ordering::SeqCst);
+                            if wid != 0 {
+                                platform::x11::move_and_raise_window(wid, Some((new_x, new_y)));
+                            } else if let Some(id) = platform::x11::configure_overlay_window(
+                                get_x11_window_id(&w),
+                                "NV-Overlay HUD",
+                                true,
+                                Some((new_x, new_y)),
+                            ) {
+                                wid_ref.store(id, Ordering::SeqCst);
+                            }
+                        }
                     }
                 });
 
                 log::info!("IPC Cycle: Cycled preset to {}", next_preset);
                 format!("Cycled preset to {}", next_preset)
+            }
+            ipc::IpcCommand::Monitor => {
+                #[cfg(target_family = "unix")]
+                let mon_count = platform::x11::get_monitors().len().max(1);
+                #[cfg(not(target_family = "unix"))]
+                let mon_count = 1usize;
+
+                let next_mon = (mon.load(Ordering::SeqCst) + 1) % mon_count;
+                mon.store(next_mon, Ordering::SeqCst);
+                let cur_preset = pre.load(Ordering::SeqCst);
+
+                let win_clone = win_weak.clone();
+                let wid_ref = Arc::clone(&win_id_ref);
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = win_clone.upgrade() {
+                        #[cfg(target_family = "unix")]
+                        {
+                            let (new_x, new_y, mon_label) = compute_monitor_pos(
+                                next_mon,
+                                cur_preset,
+                                w.window().scale_factor(),
+                            );
+                            w.window().set_position(slint::PhysicalPosition::new(new_x, new_y));
+                            let wid = wid_ref.load(Ordering::SeqCst);
+                            if wid != 0 {
+                                platform::x11::move_and_raise_window(wid, Some((new_x, new_y)));
+                            } else if let Some(id) = platform::x11::configure_overlay_window(
+                                get_x11_window_id(&w),
+                                "NV-Overlay HUD",
+                                true,
+                                Some((new_x, new_y)),
+                            ) {
+                                wid_ref.store(id, Ordering::SeqCst);
+                            }
+                            log::info!("IPC Monitor: Moved overlay to {} at ({}, {})", mon_label, new_x, new_y);
+                        }
+                    }
+                });
+
+                format!("Switched to monitor index {}", next_mon)
             }
             ipc::IpcCommand::Quit => {
                 log::info!("IPC Quit command received. Exiting.");
@@ -163,6 +270,8 @@ fn main() -> Result<(), slint::PlatformError> {
     // Periodic 1 FPS (1000ms) timer for zero GPU footprint
     let timer = slint::Timer::default();
     let engine_for_timer = Rc::clone(&engine_rc);
+    let win_id_for_timer = Arc::clone(&x11_win_id);
+    let vis_for_timer = Arc::clone(&visible_state);
 
     timer.start(
         slint::TimerMode::Repeated,
@@ -200,16 +309,39 @@ fn main() -> Result<(), slint::PlatformError> {
                 };
 
                 w.set_data(data);
+
+                #[cfg(target_family = "unix")]
+                if vis_for_timer.load(Ordering::Relaxed) {
+                    let wid = win_id_for_timer.load(Ordering::SeqCst);
+                    if wid != 0 {
+                        platform::x11::move_and_raise_window(wid, None);
+                    } else if let Some(id) = platform::x11::configure_overlay_window(
+                        get_x11_window_id(&w),
+                        "NV-Overlay HUD",
+                        true,
+                        Some((pos_x, pos_y)),
+                    ) {
+                        win_id_for_timer.store(id, Ordering::SeqCst);
+                    }
+                }
             }
         },
     );
 
-    // Apply X11 click-through and always-on-top docking after window is shown
+    // Apply X11 override-redirect, click-through, and always-on-top docking once window is created
     let win_handle_clone = window.as_weak();
-    slint::Timer::single_shot(std::time::Duration::from_millis(250), move || {
-        if let Some(_w) = win_handle_clone.upgrade() {
+    let win_id_for_init = Arc::clone(&x11_win_id);
+    slint::Timer::single_shot(std::time::Duration::from_millis(150), move || {
+        if let Some(w) = win_handle_clone.upgrade() {
             #[cfg(target_family = "unix")]
-            platform::x11::enforce_always_on_top("NV-Overlay HUD", true, Some((pos_x, pos_y)));
+            if let Some(id) = platform::x11::configure_overlay_window(
+                get_x11_window_id(&w),
+                "NV-Overlay HUD",
+                true,
+                Some((pos_x, pos_y)),
+            ) {
+                win_id_for_init.store(id, Ordering::SeqCst);
+            }
         }
     });
 
