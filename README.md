@@ -2,6 +2,8 @@
 
 A high-performance, lightweight NVIDIA GeForce-style performance overlay written in **Rust** and powered by **[Slint UI](https://slint.dev/)**. Designed with a **Zero-GPU footprint** by utilizing pure CPU software rendering.
 
+![NV-Overlay Preview](assets/overlay-preview.png)
+
 ---
 
 ## ⚡ Highlights
