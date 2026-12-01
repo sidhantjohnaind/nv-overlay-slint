@@ -162,7 +162,6 @@ pub fn configure_overlay_window(
         let x_open_display: libloading::Symbol<FnXOpenDisplay> = lib_x11.get(b"XOpenDisplay\0").ok()?;
         let x_close_display: libloading::Symbol<FnXCloseDisplay> = lib_x11.get(b"XCloseDisplay\0").ok()?;
         let x_flush: libloading::Symbol<FnXFlush> = lib_x11.get(b"XFlush\0").ok()?;
-        let x_sync: libloading::Symbol<FnXSync> = lib_x11.get(b"XSync\0").ok()?;
         let x_default_root: libloading::Symbol<FnXDefaultRootWindow> = lib_x11.get(b"XDefaultRootWindow\0").ok()?;
         let x_intern_atom: libloading::Symbol<FnXInternAtom> = lib_x11.get(b"XInternAtom\0").ok()?;
         let x_change_property: libloading::Symbol<FnXChangeProperty> = lib_x11.get(b"XChangeProperty\0").ok()?;
@@ -172,7 +171,6 @@ pub fn configure_overlay_window(
         let x_free: libloading::Symbol<FnXFree> = lib_x11.get(b"XFree\0").ok()?;
         let x_send_event: libloading::Symbol<FnXSendEvent> = lib_x11.get(b"XSendEvent\0").ok()?;
         let x_map_window: libloading::Symbol<FnXMapWindow> = lib_x11.get(b"XMapWindow\0").ok()?;
-        let x_unmap_window: libloading::Symbol<FnXUnmapWindow> = lib_x11.get(b"XUnmapWindow\0").ok()?;
         let x_change_attrs: libloading::Symbol<FnXChangeWindowAttributes> = lib_x11.get(b"XChangeWindowAttributes\0").ok()?;
 
         let dpy = (x_open_display)(std::ptr::null());
@@ -201,11 +199,8 @@ pub fn configure_overlay_window(
         let net_wm_window_type = (x_intern_atom)(dpy, CString::new("_NET_WM_WINDOW_TYPE").unwrap().as_ptr(), 0);
         let net_wm_window_type_dock = (x_intern_atom)(dpy, CString::new("_NET_WM_WINDOW_TYPE_DOCK").unwrap().as_ptr(), 0);
 
-        // Unmap briefly so the WM releases the window from taskbar/dock and honors override_redirect
-        (x_unmap_window)(dpy, win);
-        (x_sync)(dpy, 0);
-
-        // Set override_redirect = True so the WM never adds it to the taskbar or lowers it below fullscreen apps
+        // Unmap/remap is no longer needed when winit creates the window with override_redirect=true;
+        // ensure attributes & properties are set cleanly in place.
         let mut attrs: XSetWindowAttributes = std::mem::zeroed();
         attrs.override_redirect = 1;
         (x_change_attrs)(dpy, win, CW_OVERRIDE_REDIRECT, &mut attrs);

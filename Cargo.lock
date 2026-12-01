@@ -3092,6 +3092,7 @@ dependencies = [
  "clap",
  "crossbeam-channel",
  "env_logger",
+ "i-slint-backend-winit",
  "libloading",
  "log",
  "nvml-wrapper",
@@ -3101,6 +3102,7 @@ dependencies = [
  "slint",
  "slint-build",
  "sysinfo",
+ "winit",
 ]
 
 [[package]]

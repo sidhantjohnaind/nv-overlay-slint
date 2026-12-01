@@ -8,6 +8,8 @@ license = "MIT"
 
 [dependencies]
 slint = { version = "1.9", default-features = false, features = ["std", "backend-winit", "renderer-software", "raw-window-handle-06", "compat-1-2"] }
+i-slint-backend-winit = { version = "1.17", default-features = false, features = ["renderer-software"] }
+winit = { version = "0.30", default-features = false, features = ["x11"] }
 raw-window-handle = "0.6"
 sysinfo = "0.31"
 crossbeam-channel = "0.5"

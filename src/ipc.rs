@@ -52,6 +52,16 @@ impl IpcCommand {
     }
 }
 
+/// Acquires an atomic OS-level single-instance lock so two daemons cannot race at startup.
+/// Returns `None` if another instance is already running.
+#[cfg(target_os = "linux")]
+pub fn acquire_instance_lock() -> Option<UnixListener> {
+    use std::os::linux::net::SocketAddrExt;
+    use std::os::unix::net::SocketAddr;
+    let addr = SocketAddr::from_abstract_name(b"nv_overlay_slint_instance_lock").ok()?;
+    UnixListener::bind_addr(&addr).ok()
+}
+
 /// Sends an IPC command to the running NV-Overlay instance.
 pub fn send_ipc_command(cmd: IpcCommand) -> Result<String, Box<dyn std::error::Error>> {
     #[cfg(unix)]

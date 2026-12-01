@@ -115,10 +115,15 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     }
 
-    // Default to pure CPU software rasterizer (0.00% GPU) if not explicitly overridden
-    if std::env::var_os("SLINT_BACKEND").is_none() {
-        std::env::set_var("SLINT_BACKEND", "winit-software");
-    }
+    #[cfg(target_os = "linux")]
+    let _instance_lock = match ipc::acquire_instance_lock() {
+        Some(lock) => lock,
+        None => {
+            println!("NV-Overlay is already running in background (press Alt+R to toggle).");
+            return Ok(());
+        }
+    };
+
     // Avoid fractional DPI scaling artifacts on X11 softbuffer transparent windows
     if std::env::var_os("SLINT_SCALE_FACTOR").is_none() {
         std::env::set_var("SLINT_SCALE_FACTOR", "1");
@@ -127,6 +132,41 @@ fn main() -> Result<(), slint::PlatformError> {
     log::info!("Starting NV-Overlay (Slint / Zero-GPU Edition - 100% Real Hardware Metrics)...");
 
     platform::init_linux_platform();
+
+    // Calculate initial position at top-right of primary monitor BEFORE creating the window
+    #[cfg(target_family = "unix")]
+    let (pos_x, pos_y, init_mon_name) = compute_monitor_pos(0, 0, 1.0);
+    #[cfg(not(target_family = "unix"))]
+    let (pos_x, pos_y, init_mon_name) = (16, 48, "default".to_string());
+    log::info!("Positioning overlay on monitor {} at ({}, {})", init_mon_name, pos_x, pos_y);
+
+    // Configure winit backend so the X11 window is born with override_redirect=true, Dock type,
+    // and exact top-right position (prevents taskbar icon flash and center-of-screen spawn).
+    {
+        let mut event_loop_builder = winit::event_loop::EventLoop::with_user_event();
+        #[cfg(target_family = "unix")]
+        if std::env::var("DISPLAY").map(|d| !d.is_empty()).unwrap_or(false) {
+            use winit::platform::x11::EventLoopBuilderExtX11;
+            event_loop_builder.with_x11();
+        }
+
+        let backend = i_slint_backend_winit::Backend::builder()
+            .with_renderer_name("software")
+            .with_event_loop_builder(event_loop_builder)
+            .with_window_attributes_hook(move |attrs| {
+                let attrs = attrs.with_position(winit::dpi::PhysicalPosition::new(pos_x, pos_y));
+                #[cfg(target_family = "unix")]
+                let attrs = {
+                    use winit::platform::x11::{WindowAttributesExtX11, WindowType};
+                    attrs
+                        .with_override_redirect(true)
+                        .with_x11_window_type(vec![WindowType::Dock])
+                };
+                attrs
+            })
+            .build()?;
+        let _ = slint::platform::set_platform(Box::new(backend));
+    }
 
     let config = AppConfig::default();
     let (telemetry_engine, _rx) = TelemetryEngine::new(&config);
@@ -142,13 +182,6 @@ fn main() -> Result<(), slint::PlatformError> {
     let monitor_state = Arc::new(AtomicUsize::new(0));
     let x11_win_id = Arc::new(AtomicU64::new(0));
 
-    // Calculate initial position at top-right of primary monitor
-    #[cfg(target_family = "unix")]
-    let (pos_x, pos_y, init_mon_name) =
-        compute_monitor_pos(0, 0, window.window().scale_factor());
-    #[cfg(not(target_family = "unix"))]
-    let (pos_x, pos_y, init_mon_name) = (16, 48, "default".to_string());
-    log::info!("Positioning overlay on monitor {} at ({}, {})", init_mon_name, pos_x, pos_y);
     window.window().set_position(slint::PhysicalPosition::new(pos_x, pos_y));
 
     // 3. Start IPC Server to handle Alt+R toggle, Alt+Shift+R mode cycle, and monitor switching
