@@ -192,9 +192,12 @@ fn main() -> Result<(), slint::PlatformError> {
 
     platform::init_linux_platform();
 
-    // Calculate initial position at top-right of primary monitor BEFORE creating the window
+    let config = AppConfig::load();
+
+    // Calculate initial position using saved monitor, preset, and corner BEFORE creating the window
     #[cfg(target_family = "unix")]
-    let (pos_x, pos_y, init_mon_name) = compute_monitor_pos(0, 0, 0, 1.0);
+    let (pos_x, pos_y, init_mon_name) =
+        compute_monitor_pos(config.monitor, config.preset, config.position, 1.0);
     #[cfg(not(target_family = "unix"))]
     let (pos_x, pos_y, init_mon_name) = (16, 48, "default".to_string());
     log::info!("Positioning overlay on monitor {} at ({}, {})", init_mon_name, pos_x, pos_y);
@@ -227,19 +230,19 @@ fn main() -> Result<(), slint::PlatformError> {
         let _ = slint::platform::set_platform(Box::new(backend));
     }
 
-    let config = AppConfig::default();
     let (telemetry_engine, _rx) = TelemetryEngine::new(&config);
     let engine_rc = Rc::new(telemetry_engine);
 
     // Create the Slint overlay window
     let window = OverlayWindow::new()?;
     let window_handle = window.as_weak();
+    window.set_preset_mode(config.preset);
 
     // Shared state for IPC callbacks
     let visible_state = Arc::new(AtomicBool::new(true));
-    let preset_state = Arc::new(AtomicI32::new(0));
-    let monitor_state = Arc::new(AtomicUsize::new(0));
-    let position_state = Arc::new(AtomicI32::new(0));
+    let preset_state = Arc::new(AtomicI32::new(config.preset));
+    let monitor_state = Arc::new(AtomicUsize::new(config.monitor));
+    let position_state = Arc::new(AtomicI32::new(config.position));
     let x11_win_id = Arc::new(AtomicU64::new(0));
 
     window.window().set_position(slint::PhysicalPosition::new(pos_x, pos_y));
@@ -281,6 +284,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 pre.store(next_preset, Ordering::SeqCst);
                 let cur_mon = mon.load(Ordering::SeqCst);
                 let cur_corner = pos.load(Ordering::SeqCst);
+                AppConfig::save_state(next_preset, cur_mon, cur_corner);
 
                 let win_clone = win_weak.clone();
                 let wid_ref = Arc::clone(&win_id_ref);
@@ -307,6 +311,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 mon.store(next_mon, Ordering::SeqCst);
                 let cur_preset = pre.load(Ordering::SeqCst);
                 let cur_corner = pos.load(Ordering::SeqCst);
+                AppConfig::save_state(cur_preset, next_mon, cur_corner);
 
                 let win_clone = win_weak.clone();
                 let wid_ref = Arc::clone(&win_id_ref);
@@ -328,6 +333,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 pos.store(next_corner, Ordering::SeqCst);
                 let cur_mon = mon.load(Ordering::SeqCst);
                 let cur_preset = pre.load(Ordering::SeqCst);
+                AppConfig::save_state(cur_preset, cur_mon, next_corner);
 
                 let win_clone = win_weak.clone();
                 let wid_ref = Arc::clone(&win_id_ref);
