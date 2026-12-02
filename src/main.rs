@@ -16,7 +16,7 @@ slint::include_modules!();
 #[derive(Parser, Debug)]
 #[command(name = "nv-overlay-slint")]
 #[command(author = "Antigravity Team")]
-#[command(version = "1.1.0")]
+#[command(version = "1.2.0")]
 #[command(about = "NVIDIA Performance Overlay (Slint / Zero-GPU Edition)")]
 struct CliArgs {
     /// Toggle overlay visibility (used by global hotkey Alt+R)

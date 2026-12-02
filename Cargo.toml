@@ -1,6 +1,6 @@
-﻿[package]
+[package]
 name = "nv-overlay-slint"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
 authors = ["Sidhanta <sidhantjohnaind@users.noreply.github.com>"]
 description = "NVIDIA GeForce Performance Overlay in Rust using Slint (Software/Zero-GPU Renderer)"
