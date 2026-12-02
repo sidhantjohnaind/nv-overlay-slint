@@ -77,13 +77,13 @@ fn compute_monitor_pos(
     let physical_h = 30.0 * scale;
 
     let (pos_x, pos_y) = match corner % 4 {
-        1 => (mon.x + 16, mon.y + 48), // Top-Left
+        1 => (mon.x + 8, mon.y + 48), // Top-Left
         2 => (
             mon.x + (mon.width - physical_w - 16.0).max(0.0) as i32,
             mon.y + (mon.height - physical_h - 48.0).max(0.0) as i32,
         ), // Bottom-Right
         3 => (
-            mon.x + 16,
+            mon.x + 8,
             mon.y + (mon.height - physical_h - 48.0).max(0.0) as i32,
         ), // Bottom-Left
         _ => (
@@ -105,6 +105,7 @@ fn reposition_overlay(
 ) -> (i32, i32, String) {
     let (new_x, new_y, mon_label) =
         compute_monitor_pos(monitor_idx, preset, corner, w.window().scale_factor());
+    w.set_align_left(corner % 4 == 1 || corner % 4 == 3);
     w.window().set_position(slint::PhysicalPosition::new(new_x, new_y));
     let wid = wid_ref.load(Ordering::SeqCst);
     if wid != 0 {
@@ -237,6 +238,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let window = OverlayWindow::new()?;
     let window_handle = window.as_weak();
     window.set_preset_mode(config.preset);
+    window.set_align_left(config.position % 4 == 1 || config.position % 4 == 3);
 
     // Shared state for IPC callbacks
     let visible_state = Arc::new(AtomicBool::new(true));

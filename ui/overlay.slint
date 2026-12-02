@@ -39,6 +39,7 @@ export component OverlayWindow inherits Window {
     };
     in property <int> preset_mode: 0; // 0: Basic, 1: Advanced, 2: Bandwidth/Streaming, 3: FPS Only
     in property <bool> overlay_visible: true;
+    in property <bool> align_left: false;
 
     width: preset_mode == 0 ? 430px : (preset_mode == 1 ? 820px : (preset_mode == 2 ? 660px : 160px));
     height: 30px;
@@ -56,9 +57,10 @@ export component OverlayWindow inherits Window {
         // FPS | GPU % | CPU % | LAT ms
         // ==========================================
         if preset_mode == 0 : HorizontalLayout {
-            alignment: end;
+            alignment: root.align_left ? start : end;
+            padding-left: root.align_left ? 4px : 0px;
+            padding-right: root.align_left ? 0px : 4px;
             spacing: 7px;
-            padding-right: 4px;
 
             // FPS
             Text { text: "FPS"; color: #b4b9be; font-size: 15.5px; font-weight: 700; vertical-alignment: center; }
@@ -91,9 +93,10 @@ export component OverlayWindow inherits Window {
         // FPS | GPU % °C MHz W Fan% MemMHz VRAM GB | CPU % °C | LAT ms
         // ==========================================
         if preset_mode == 1 : HorizontalLayout {
-            alignment: end;
+            alignment: root.align_left ? start : end;
+            padding-left: root.align_left ? 4px : 0px;
+            padding-right: root.align_left ? 0px : 4px;
             spacing: 6px;
-            padding-right: 4px;
 
             // FPS
             Text { text: "FPS"; color: #b4b9be; font-size: 15.5px; font-weight: 700; vertical-alignment: center; }
@@ -147,9 +150,10 @@ export component OverlayWindow inherits Window {
         // FPS | GPU % | VRAM GB | BUS % | NVENC % | CPU % | RAM GB
         // ==========================================
         if preset_mode == 2 : HorizontalLayout {
-            alignment: end;
+            alignment: root.align_left ? start : end;
+            padding-left: root.align_left ? 4px : 0px;
+            padding-right: root.align_left ? 0px : 4px;
             spacing: 7px;
-            padding-right: 4px;
 
             Text { text: "FPS"; color: #b4b9be; font-size: 15.5px; font-weight: 700; vertical-alignment: center; }
             Text { text: root.data.fps; color: #fafafa; font-size: 16.5px; font-family: "monospace"; font-weight: 700; vertical-alignment: center; }
@@ -190,9 +194,10 @@ export component OverlayWindow inherits Window {
         // FPS
         // ==========================================
         if preset_mode == 3 : HorizontalLayout {
-            alignment: end;
+            alignment: root.align_left ? start : end;
+            padding-left: root.align_left ? 4px : 0px;
+            padding-right: root.align_left ? 0px : 4px;
             spacing: 7px;
-            padding-right: 4px;
             Text { text: "FPS"; color: #b4b9be; font-size: 15.5px; font-weight: 700; vertical-alignment: center; }
             Text { text: root.data.fps; color: #fafafa; font-size: 16.5px; font-family: "monospace"; font-weight: 700; vertical-alignment: center; }
         }
